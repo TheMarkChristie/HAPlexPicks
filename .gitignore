@@ -1,0 +1,21 @@
+# secrets and personal data stay out of the public repository
+.env
+research/
+docs/
+tools/
+
+# build and test leftovers
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# only these pictures of the invented sample data are published; anything else written to tests/out (a capture of a
+# real server's rows above all) stays out
+tests/out/*
+!tests/out/card_compact.png
+!tests/out/card_panel.png
+!tests/out/card_phone.png
+!tests/out/card_sheet.png
+!tests/out/card_sheet_because.png
+!tests/out/card_sheet_phone.png
+!tests/out/module_check.png
