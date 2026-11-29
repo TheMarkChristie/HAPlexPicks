@@ -74,6 +74,7 @@ class State:
     unfinished: dict[str, dict[str, Any]] = field(default_factory=dict)         # library key -> {key, tries}: not set up
     creating: dict[str, dict[str, Any]] = field(default_factory=dict)           # library key -> {before, want, asked}
     scanned_until: float = 0.0                                                  # search the libraries again after
+    rows_made: bool = False                     # this house has kept rows: only then may it delete them when switched off
     save: Callable[[dict[str, Any]], Awaitable[None]] | None = None
 
     def forget_collections(self) -> None:
@@ -82,7 +83,8 @@ class State:
 
     def pending(self) -> dict[str, Any]:
         return {"unfinished": {section: dict(mark) for section, mark in self.unfinished.items()},
-                "creating": {section: dict(note) for section, note in self.creating.items()}}
+                "creating": {section: dict(note) for section, note in self.creating.items()},
+                **({"rows_made": True} if self.rows_made else {})}
 
     def restore(self, saved: Any) -> None:
         """Take back what pending() gave. These entries can lead to a delete, so anything not in that shape is dropped."""
@@ -90,6 +92,7 @@ class State:
             found = saved.get(name) if isinstance(saved, dict) else None
             return [(str(k), v) for k, v in found.items() if isinstance(v, dict)] if isinstance(found, dict) else []
 
+        self.rows_made = bool(isinstance(saved, dict) and saved.get("rows_made"))
         for section, mark in entries("unfinished"):
             if mark.get("key"):
                 self.unfinished[section] = {"key": str(mark["key"]), "tries": int(mark.get("tries") or 0)}
@@ -439,3 +442,37 @@ async def sync(client: Any, state: State, watchlist: list[dict[str, Any]], machi
     if failed:
         raise failed
     return summary
+
+
+async def remove_rows(client: Any, state: State) -> int:
+    """Delete the To watch collections this integration made, when the option is turned off or it is removed: left alone
+    they stay on Plex Home for ever, never changing (28 Nov 2026 review, Q6-6). Only a plain collection called To watch
+    that carries our label, or one this house made and had not finished labelling. A PlexError is raised with whatever
+    is left still noted, so it can be tried again. Returns how many were deleted."""
+    gone = 0
+    for lib in [s for s in await client.sections() if s.get("type") in ROW_TYPES]:
+        key = str(lib.get("key"))
+        label = next((lab for lab in await client.collection_labels(key)
+                      if str(lab.get("title") or "").casefold() == LABEL_WATCHLIST), None)
+        ours = [] if label is None else await client.collections(key, label_id=str(label.get("key")))
+        wanted = []
+        for listed in ours:
+            collection = str(listed.get("ratingKey") or "")
+            detail = await client.collection(collection) if collection and _is_to_watch(listed) else {}
+            if any(str(x.get("tag") or "").casefold() == LABEL_WATCHLIST for x in (detail or {}).get("Label") or []):
+                wanted.append(collection)
+        mark = state.unfinished.get(key)
+        if mark and mark["key"] not in wanted:
+            if any(str(c.get("ratingKey")) == mark["key"] and _is_to_watch(c) for c in await client.collections(key)):
+                wanted.append(mark["key"])
+        for collection in wanted:
+            await client.delete_metadata(collection)
+            gone += 1
+        state.unfinished.pop(key, None)
+        state.creating.pop(key, None)
+    state.forget_collections()
+    state.places.clear()
+    state.rows_made = False
+    await state.remember()
+    return gone
+

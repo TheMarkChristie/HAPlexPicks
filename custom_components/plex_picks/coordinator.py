@@ -68,6 +68,7 @@ class PlexPicksCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._watch_store = watch_store(hass, entry.entry_id)
         self.watch_state = watchlist.State(save=self._watch_store.async_save)
         self._watch_restored = False
+        self._empty_reads = 0
         self.watch_status: dict[str, Any] = {}                   # the last To watch pass, for the card and tools
         self._watch_lock = asyncio.Lock()
 
@@ -264,13 +265,33 @@ class PlexPicksCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.warning("Plex Watchlist not read: %s", err)
                 self.watch_status = {**self.watch_status, "error": f"Watchlist not read: {err}", "at": int(time.time())}
                 return
-            self._publish_watchlist([str(e.get("guid")) for e in entries if watchlist.discover_key(e.get("guid"))])
-            if not self.options.get(CONF_WATCHLIST_ROWS):
-                self.watch_status = {"rows_on": False, "watchlist": len(entries), "at": int(time.time())}
+            rows_on = bool(self.options.get(CONF_WATCHLIST_ROWS))
+            # a list that is suddenly empty is believed only when the next read says so too: one odd answer must not
+            # take every row away (28 Nov 2026 review, Q6-4)
+            self._empty_reads = 0 if entries else self._empty_reads + 1
+            if self._empty_reads == 1 and (rows_on or self.watch_guids):
+                self.watch_status = {**self.watch_status, "note": "the Watchlist read empty: waiting for a second read",
+                                     "at": int(time.time())}
                 return
+            self._publish_watchlist([str(e.get("guid")) for e in entries if watchlist.discover_key(e.get("guid"))])
             if not self._watch_restored:      # what a pass before a restart or an options change left unfinished
                 self.watch_state.restore(await self._watch_store.async_load())
                 self._watch_restored = True
+            if not rows_on:
+                self.watch_status = {"rows_on": False, "watchlist": len(entries), "at": int(time.time())}
+                if self.watch_state.rows_made:        # switched off in this house: its rows go (Q6-6)
+                    try:
+                        async with asyncio.timeout(WATCHLIST_BUDGET_SECONDS):
+                            removed = await watchlist.remove_rows(self.client, self.watch_state)
+                        _LOGGER.info("To watch is off: %d of its collections deleted", removed)
+                        self.watch_status["removed_rows"] = removed
+                    except (PlexError, TimeoutError, RuntimeError) as err:
+                        _LOGGER.warning("The To watch rows are not all removed yet: %s", err)
+                        self.watch_status["error"] = str(err) or type(err).__name__
+                return
+            if not self.watch_state.rows_made:
+                self.watch_state.rows_made = True
+                await self.watch_state.remember()
             started = time.monotonic()
             try:
                 async with asyncio.timeout(WATCHLIST_BUDGET_SECONDS):

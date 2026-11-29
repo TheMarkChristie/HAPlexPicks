@@ -7,7 +7,9 @@ card's Add to watch list button changes it) and, when the option is on, keeps a 
 image view are registered once, in async_setup, and look the loaded entry up per call."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import logging
 from datetime import timedelta
 from pathlib import Path
 
@@ -16,21 +18,26 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
+from . import watchlist
 from .card_resource import async_remove_card_resource, async_schedule_card_resource
-from .const import CARD_FILE, DOMAIN, URL_BASE, WATCHLIST_MINUTES
+from .const import CARD_FILE, CONF_TOKEN, CONF_URL, DOMAIN, URL_BASE, WATCHLIST_MINUTES
 from .coordinator import PlexPicksCoordinator, watch_store
+from .plex_api import PlexClient, PlexError
 from .services import async_register_services
 from .views import PlexPicksImageView
 from .websocket import async_register_websocket
 
+_LOGGER = logging.getLogger(__name__)
 PLATFORMS = [Platform.SENSOR]
 _STATIC_REGISTERED = f"{DOMAIN}_static_registered"
 _API_REGISTERED = f"{DOMAIN}_api_registered"
 _CARD_URL = f"{DOMAIN}_card_url"
+_CARD_ON = f"{DOMAIN}_card_on"           # the card is in the frontend now: taken out with the last set-up, put back with the next
 
 
 def _card_hash() -> str:
@@ -63,10 +70,18 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         async_register_websocket(hass)
         async_register_services(hass)
         hass.data[_API_REGISTERED] = True
+    await _async_add_card(hass)
+    return True
+
+
+async def _async_add_card(hass: HomeAssistant) -> None:
+    """The card in front of every dashboard and in the dashboard resources, once."""
+    if hass.data.get(_CARD_ON):
+        return
+    hass.data[_CARD_ON] = True
     url = await _card_url(hass)
     frontend.add_extra_js_url(hass, url)
     async_schedule_card_resource(hass, url)
-    return True
 
 
 def coordinators(hass: HomeAssistant) -> list[PlexPicksCoordinator]:
@@ -87,6 +102,8 @@ def coordinator_for(hass: HomeAssistant, entry_id: str | None = None) -> PlexPic
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    if hass.data.get(_CARD_ON) is False:          # removing the last set-up had taken the card away until a restart
+        await _async_add_card(hass)
     coordinator = PlexPicksCoordinator(hass, entry)
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
@@ -111,8 +128,20 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """The entry's saved To watch notes go with it; the last entry removed drops the card's dashboard resource."""
-    await watch_store(hass, entry.entry_id).async_remove()
+    """The To watch rows this house made go with the entry (Q6-6), then its saved notes; the last entry removed drops
+    the card's dashboard resource."""
+    store = watch_store(hass, entry.entry_id)
+    state = watchlist.State(save=store.async_save)
+    state.restore(await store.async_load())
+    if state.rows_made:
+        client = PlexClient(async_get_clientsession(hass), entry.data[CONF_URL], entry.data[CONF_TOKEN])
+        try:
+            async with asyncio.timeout(60):
+                await watchlist.remove_rows(client, state)
+        except (PlexError, TimeoutError, RuntimeError) as err:
+            _LOGGER.warning("The To watch collections could not all be deleted; delete them in Plex by hand: %s", err)
+    await store.async_remove()
     if not any(e.entry_id != entry.entry_id for e in hass.config_entries.async_entries(DOMAIN)):
         frontend.remove_extra_js_url(hass, await _card_url(hass))
         await async_remove_card_resource(hass)
+        hass.data[_CARD_ON] = False

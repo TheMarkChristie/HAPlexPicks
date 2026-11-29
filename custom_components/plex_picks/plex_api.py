@@ -305,7 +305,9 @@ class PlexDiscover:
         return {"X-Plex-Token": self._token, "Accept": "application/json", "X-Plex-Client-Identifier": CLIENT_ID,
                 "X-Plex-Product": "Home Assistant Plex Picks"}
 
-    async def _call(self, method: str, path: str, params: dict[str, Any]) -> dict[str, Any]:
+    async def _call(self, method: str, path: str, params: dict[str, Any], must_answer: bool = False) -> dict[str, Any]:
+        """One request to plex.tv. With must_answer (a read) a good status whose body is not Plex's own answer is an
+        error: an HTML or XML page read as an empty Watchlist deleted every To watch row (28 Nov 2026 review, Q6-4)."""
         try:
             async with self._session.request(method, DISCOVER_URL + path, params=params, headers=self.headers,
                                              timeout=TIMEOUT) as resp:
@@ -320,7 +322,10 @@ class PlexDiscover:
             data = json.loads(text) if text and text.lstrip().startswith("{") else {}
         except ValueError:
             data = {}
-        return data.get("MediaContainer", {}) if isinstance(data, dict) else {}
+        container = data.get("MediaContainer") if isinstance(data, dict) else None
+        if must_answer and not isinstance(container, dict):
+            raise PlexError(200, path, "not a Plex answer")
+        return container if isinstance(container, dict) else {}
 
     async def watchlist(self, size: int = 100) -> list[dict[str, Any]]:
         """Every title on the Watchlist, the most recently added first: guid (plex://movie/<id>), type, title, year."""
@@ -328,7 +333,8 @@ class PlexDiscover:
         start = 0
         while True:
             page = await self._call("GET", "/library/sections/watchlist/all", {
-                "sort": "watchlistedAt:desc", "X-Plex-Container-Start": start, "X-Plex-Container-Size": size})
+                "sort": "watchlistedAt:desc", "X-Plex-Container-Start": start, "X-Plex-Container-Size": size},
+                must_answer=True)
             batch = page.get("Metadata", []) or []
             items.extend(batch)
             total = page.get("totalSize")

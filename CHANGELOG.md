@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.2
+
+- Removing the last set-up and adding one again brings the card back without restarting Home Assistant.
+- An answer from plex.tv that is not a Watchlist (an error or maintenance page) is no longer read as an empty one, which
+  deleted every To watch row. A list that suddenly reads empty is acted on only when the next read agrees.
+- Posters no longer stop loading after some hours: a signed image link is reused only while it will outlast the card's
+  next reload.
+- Turning **To watch** off, or removing Plex Picks, now deletes the To watch collections that Home Assistant made. This
+  applies to rows kept by this version or later; older ones are deleted in Plex by hand.
+
 ## 0.4.1 (29 November 2026)
 
 A code review found these. Each fix has a test that fails without it.

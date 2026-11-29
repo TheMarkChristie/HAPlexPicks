@@ -27,6 +27,9 @@ from .const import (
 
 _SIGNED = f"{DOMAIN}_signed_urls"
 _SIGNED_MAX = 8000
+# a link is handed out again only while it outlives the card's own reload, every six hours (RELOAD_MS in the card), by
+# an hour: with an hour left, posters further along the rows stopped loading (28 Nov 2026 review, Q6-5)
+_SIGNED_REUSE = 7 * 3600
 
 
 def _sign(hass: HomeAssistant, token_id: str | None, kind: str, key: str | None, size: str) -> str | None:
@@ -36,10 +39,10 @@ def _sign(hass: HomeAssistant, token_id: str | None, kind: str, key: str | None,
     memo: dict[tuple[str | None, str], tuple[float, str]] = hass.data.setdefault(_SIGNED, {})
     now = time.time()
     hit = memo.get((token_id, path))
-    if hit and hit[0] - now > 3600:
+    if hit and hit[0] - now > _SIGNED_REUSE:
         return hit[1]
     if len(memo) > _SIGNED_MAX:
-        for k in [k for k, v in memo.items() if v[0] - now <= 3600]:
+        for k in [k for k, v in memo.items() if v[0] - now <= _SIGNED_REUSE]:
             memo.pop(k, None)
     url = async_sign_path(hass, path, timedelta(hours=SIGNED_URL_HOURS), refresh_token_id=token_id)
     memo[(token_id, path)] = (now + SIGNED_URL_HOURS * 3600, url)

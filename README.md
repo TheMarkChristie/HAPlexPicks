@@ -71,7 +71,8 @@ placed straight after Shortlist's rows in that library's shelf list.
 
 A title held in several libraries (Movies and 4K Movies) goes in one only: the first of **Libraries to put To watch
 titles in** that has it (for example `Movies, TV Shows`), else the first in the server's own order. Turn the option on
-in one Home Assistant per Plex server. The collections can be seen in friends' Collections tab unless a `label!=`
+in one Home Assistant per Plex server. Turning it off, or removing Plex Picks, deletes the collections this Home
+Assistant made. A Watchlist that suddenly reads empty is acted on only when the next read agrees. The collections can be seen in friends' Collections tab unless a `label!=`
 share filter on that label hides them.
 
 The card's detail sheet has an **Add to watch list** button (Remove once the title is on it): it changes the Plex

@@ -130,5 +130,5 @@ def test_the_create_is_noted_on_disk_before_plex_is_asked(coordinator_module):
     coordinator = start(coordinator_module, hass, plex)
     asyncio.run(coordinator.async_watchlist_tick())
     assert seen and seen[0] and seen[0][0]["creating"]["1"]["want"] == ["13", "11"]
-    assert [json.loads(v) for v in hass.disk.values()] == [{"unfinished": {}, "creating": {}}]
+    assert [json.loads(v) for v in hass.disk.values()] == [{"unfinished": {}, "creating": {}, "rows_made": True}]
     assert list(hass.disk) == ["plex_picks.watchlist.entry1"]
